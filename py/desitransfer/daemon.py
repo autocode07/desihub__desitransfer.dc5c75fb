@@ -563,8 +563,6 @@ def lock_directory(directory, test=False):
     """
     for dirpath, dirnames, filenames in os.walk(directory):
         log.debug("os.chmod('%s', 0o%o)", dirpath, dir_perm)
-        if not test:
-            os.chmod(dirpath, dir_perm)
         for f in filenames:
             log.debug("os.chmod('%s', 0o%o)", os.path.join(dirpath, f), file_perm)
             if not test:
