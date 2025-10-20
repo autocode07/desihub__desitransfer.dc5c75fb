@@ -337,44 +337,6 @@ The DESI Collaboration Account
             log.error('rsync problem detected!')
             status.update(night, exposure, 'rsync', failure=True)
 
-    def catchup(self, d, night):
-        """Do a "catch-up" transfer to catch delayed files in the morning, rather than at noon.
-
-        Parameters
-        ----------
-        d : :func:`collections.namedtuple`
-            Configuration for the destination directory.
-        night : :class:`str`
-            Night to check.
-
-        Notes
-        -----
-        * 07:00 MST = 14:00 UTC.
-        * This script can do nothing about exposures that were never linked
-          into the DTS area at KPNO in the first place.
-        """
-        if os.path.isdir(os.path.join(d.destination, night)):
-            ketchup_file = d.destination.replace('/', '_')
-            sync_file = os.path.join(self.scratch,
-                                     'ketchup_{0}_{1}.txt'.format(ketchup_file, night))
-            if self.test:
-                sync_file = sync_file.replace('.txt', '.shadow.txt')
-            if os.path.exists(sync_file):
-                log.debug("%s detected, catch-up transfer is done.", sync_file)
-            else:
-                cmd = rsync(os.path.join(d.source, night),
-                            os.path.join(d.destination, night), test=True)
-                rsync_status, out, err = _popen(cmd)
-                with open(sync_file, 'w') as sf:
-                    sf.write(out)
-                if empty_rsync(out):
-                    log.info('No files appear to have changed in %s.', night)
-                else:
-                    log.warning('New files detected in %s!', night)
-                    rsync_night(d.source, d.destination, night, self.test)
-        else:
-            log.warning("No data from %s detected, skipping catch-up transfer.", night)
-
     def backup(self, d, night):
         """Final sync and backup for a specific night.
 
