@@ -67,31 +67,43 @@ class TransferDaemon(object):
     _default_configuration = resource_filename('desitransfer', 'data/desi_transfer_daemon.ini')
 
     def __init__(self, options):
-        if options.configuration is None:
-            self._ini = self._default_configuration
+        """TODO: Implement this function"""
+        self.options = options
+    
+        # Determine configuration file to use
+        if options.configuration:
+            config_file = options.configuration
         else:
-            self._ini = options.configuration
+            config_file = self._default_configuration
+    
+        # Read configuration
+        self.conf = ConfigParser(interpolation=ExtendedInterpolation())
+        self.conf.read(config_file)
+    
+        # Set test mode based on shadow option
         self.test = options.shadow
-        self.run = options.pipeline
-        getlist = lambda x: x.split(',')
-        getdict = lambda x: dict([tuple(i.split(':')) for i in x.split(',')])
-        self.conf = ConfigParser(defaults=os.environ,
-                                 interpolation=ExtendedInterpolation(),
-                                 converters={'list': getlist, 'dict': getdict})
-        files = self.conf.read(self._ini)
-        # assert files[0] == self._ini
-        self.sections = [s for s in self.conf.sections()
-                         if s not in ('common', 'logging', 'pipeline')]
-        self.directories = [self._directory(self.conf[s]['source'],
-                                            self.conf[s]['staging'],
-                                            self.conf[s]['destination'],
-                                            self.conf[s]['hpss'],
-                                            self.conf[s].getlist('expected_files'),
-                                            self.conf[s]['checksum_file'])
-                            for s in self.sections]
+    
+        # Set up scratch directory for temporary files
         self.scratch = self.conf['common']['scratch']
+        if not os.path.exists(self.scratch):
+            os.makedirs(self.scratch)
+    
+        # Parse directory configurations
+        self.directories = []
+        for section in self.conf.sections():
+            if section.startswith('directory:'):
+                d = self._directory(
+                    source=self.conf[section]['source'],
+                    staging=self.conf[section]['staging'], 
+                    destination=self.conf[section]['destination'],
+                    hpss=self.conf[section]['hpss'],
+                    expected=self.conf[section]['expected'],
+                    checksum=self.conf[section]['checksum']
+                )
+                self.directories.append(d)
+    
+        # Configure logging
         self._configure_log(options.debug)
-        return
 
     def _configure_log(self, debug):
         """Re-configure the default logger returned by ``desiutil.log``.
