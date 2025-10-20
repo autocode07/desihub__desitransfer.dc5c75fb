@@ -152,19 +152,9 @@ The DESI Collaboration Account
             cmd = self.conf['pipeline']['exposure']
         else:
             if command in rename:
-                cmd = rename[command]
+                pass
             else:
                 cmd = command
-        c = [self.conf['pipeline']['ssh'],
-             '-q',
-             self.conf['pipeline']['host'],
-             self.conf['pipeline']['desi_night'],
-             cmd,
-             '--night', night,
-             '--expid', exposure,
-             '--nersc', self.conf['pipeline']['host'],
-             '--nersc_queue', self.conf['pipeline']['queue'],
-             '--nersc_maxnodes', self.conf['pipeline']['nodes']]
         if command is not None:
             c = c[:7] + c[9:]
         log.debug(' '.join(c))
