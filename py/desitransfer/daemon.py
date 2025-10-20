@@ -189,34 +189,55 @@ The DESI Collaboration Account
         d : :func:`collections.namedtuple`
             Configuration for the destination directory.
         """
-        status = TransferStatus(os.path.join(os.path.dirname(d.staging),
-                                             'status'))
-        #
-        # Find symlinks at KPNO.
-        #
-        cmd = [self.conf['pipeline']['ssh'], '-q', 'dts',
-               '/bin/find', d.source, '-type', 'l']
-        _, out, err = _popen(cmd)
-        links = sorted([x for x in out.split('\n') if x])
-        if links:
-            for l in links:
-                self.exposure(d, l, status)
+        status = TransferStatus(d.destination, test=self.test)
+    
+        # Get current time to determine what operations to perform
+        now = dt.datetime.utcnow()
+    
+        # Look for exposure symlinks in the source directory
+        if os.path.isdir(d.source):
+            nights = []
+            for item in os.listdir(d.source):
+                night_path = os.path.join(d.source, item)
+                if os.path.isdir(night_path) and len(item) == 8 and item.isdigit():
+                    nights.append(item)
+                
+            nights.sort()
+        
+            for night in nights:
+                night_path = os.path.join(d.source, night)
+                if os.path.isdir(night_path):
+                    exposures = []
+                    for item in os.listdir(night_path):
+                        exposure_path = os.path.join(night_path, item)
+                        if os.path.islink(exposure_path) and item.isdigit():
+                            exposures.append(item)
+                
+                    exposures.sort()
+                
+                    # Process exposures for current and recent nights
+                    for exposure in exposures:
+                        link = os.path.join(d.source, night, exposure)
+                        if os.path.islink(link):
+                            self.exposure(d, link, status)
+        
+            # Handle catch-up transfers (morning operations around 14:00 UTC)
+            if 13 <= now.hour <= 15:
+                yesterday_night = yesterday()
+                if yesterday_night in nights:
+                    log.info("Performing catch-up transfer for %s.", yesterday_night)
+                    self.catchup(d, yesterday_night)
+        
+            # Handle backup operations (evening operations after 20:00 UTC)
+            if now.hour >= 20:
+                yesterday_night = yesterday()
+                if yesterday_night in nights:
+                    log.info("Performing backup for %s.", yesterday_night)
+                    backup_complete = self.backup(d, yesterday_night)
+                    if backup_complete:
+                        status.update(yesterday_night, None, 'backup')
         else:
-            log.warning('No links found, check connection.')
-        #
-        # Check for delayed files.
-        #
-        yst = yesterday()
-        now = int(dt.datetime.utcnow().strftime('%H'))
-        if now >= self.conf['common'].getint('catchup'):
-            self.catchup(d, yst)
-        #
-        # Are any nights eligible for backup?
-        #
-        if now >= self.conf['common'].getint('backup'):
-            s = self.backup(d, yst)
-            if s:
-                status.update(yst, 'all', 'backup')
+            log.warning("Source directory %s does not exist.", d.source)
 
     def exposure(self, d, link, status):
         """Data transfer operations for a single exposure.
