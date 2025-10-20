@@ -175,11 +175,6 @@ The DESI Collaboration Account
         """
         for d in self.directories:
             log.info('Looking for new data in %s.', d.source)
-            try:
-                self.directory(d)
-            except Exception as e:
-                log.critical("Exception detected in transfer of %s!\n\n%s",
-                             d.source, traceback.format_exc())
 
     def directory(self, d):
         """Data transfer operations for a single destination directory.
