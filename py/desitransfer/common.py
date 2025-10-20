@@ -55,12 +55,15 @@ def rsync(s, d, test=False, config='dts'):
     :class:`list`
         A list suitable for passing to :class:`subprocess.Popen`.
     """
-    c = ['/bin/rsync', '--verbose', '--recursive',
-         '--copy-dirlinks', '--times', '--omit-dir-times',
-         config + ':' + s + '/', d + '/']
+    cmd = ['rsync', '-av']
+    
     if test:
-        c.insert(1, '--dry-run')
-    return c
+        cmd.append('--dry-run')
+    
+    cmd.extend(['-e', f'ssh -F {config}'])
+    cmd.extend([s, d])
+    
+    return cmd
 
 
 def stamp(zone='US/Pacific'):
