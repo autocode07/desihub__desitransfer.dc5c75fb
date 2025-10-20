@@ -230,112 +230,110 @@ The DESI Collaboration Account
         status : :class:`desitransfer.status.TransferStatus`
             The status object associated with `d`.
         """
-        exposure = os.path.basename(link)
-        night = os.path.basename(os.path.dirname(link))
+        # Parse night and exposure from link path
+        # Expected format: /path/to/night/exposure_id
+        path_parts = link.strip('/').split('/')
+        if len(path_parts) < 2:
+            log.warning("Invalid link path format: %s", link)
+            return
+    
+        night = path_parts[-2]
+        exposure_id = path_parts[-1]
+    
+        # Check if this exposure has already been processed
+        if status.exists(night, exposure_id):
+            current_status = status.status(night, exposure_id)
+            if current_status in ('done', 'backup'):
+                log.debug("Exposure %s/%s already processed with status %s", 
+                         night, exposure_id, current_status)
+                return
+    
+        log.info("Processing exposure %s/%s", night, exposure_id)
+    
+        # Create staging and destination directories
         staging_night = os.path.join(d.staging, night)
-        destination_night = os.path.join(d.destination, night)
-        staging_exposure = os.path.join(staging_night, exposure)
-        destination_exposure = os.path.join(destination_night, exposure)
-        #
-        # New night detected?
-        #
-        if not os.path.isdir(staging_night):
-            log.debug("os.makedirs('%s', exist_ok=True)", staging_night)
-            if not self.test:
-                os.makedirs(staging_night, exist_ok=True)
-        #
-        # Has exposure already been transferred?
-        #
-        if not os.path.isdir(staging_exposure) and not os.path.isdir(destination_exposure):
-            cmd = rsync(os.path.join(d.source, night, exposure), staging_exposure)
+        staging_exposure = os.path.join(staging_night, exposure_id)
+        dest_night = os.path.join(d.destination, night)
+        dest_exposure = os.path.join(dest_night, exposure_id)
+    
+        # Create directories if they don't exist
+        if not self.test:
+            os.makedirs(staging_night, exist_ok=True)
+            os.makedirs(dest_night, exist_ok=True)
+    
+        try:
+            # First, sync to staging area
+            cmd = rsync(link, staging_exposure)
             if self.test:
                 log.debug(' '.join(cmd))
                 rsync_status = '0'
             else:
                 rsync_status, out, err = _popen(cmd)
-        else:
-            log.debug('%s already transferred.', staging_exposure)
-            rsync_status = 'done'
-        #
-        # Transfer complete.
-        #
-        if rsync_status == '0':
-            status.update(night, exposure, 'rsync')
-            #
-            # Check permissions.
-            #
-            lock_directory(staging_exposure, self.test)
-            #
-            # Verify checksums.
-            #
-
-            checksum_file = os.path.join(staging_exposure,
-                                         d.checksum.format(night=night, exposure=exposure))
-            if os.path.exists(checksum_file):
-                checksum_status = verify_checksum(checksum_file)
-            elif not os.path.exists(staging_exposure):
-                #
-                # This can happen in shadow mode.
-                #
-                log.debug("%s does not exist, ignore checksum error.", staging_exposure)
-                checksum_status = 1
-            else:
-                log.warning("No checksum file for %s/%s!", night, exposure)
-                checksum_status = 0
-            #
-            # Did we pass checksums?
-            #
-            if checksum_status == 0:
-                status.update(night, exposure, 'checksum')
-                #
-                # Set up DESI_SPECTRO_DATA.
-                #
-                if not os.path.isdir(destination_night):
-                    log.debug("os.makedirs('%s', exist_ok=True)", destination_night)
-                    log.debug("os.chmod('%s', 0o%o)", destination_night, dir_perm)
-                    if not self.test:
-                        os.makedirs(destination_night, exist_ok=True)
-                        os.chmod(destination_night, dir_perm)
-                #
-                # Move data into DESI_SPECTRO_DATA.
-                #
-                if not os.path.isdir(destination_exposure):
-                    log.debug("shutil.move('%s', '%s')", staging_exposure, destination_night)
-                    if not self.test:
-                        shutil.move(staging_exposure, destination_night)
-                #
-                # Is this a "realistic" exposure?
-                #
-                if (self.run and
-                    all([os.path.exists(os.path.join(destination_exposure,
-                                                     f.format(exposure=exposure)))
-                         for f in d.expected])):
-                    #
-                    # Run update
-                    #
-                    cmd = self.pipeline(night, exposure)
-                    if not self.test:
-                        _, out, err = _popen(cmd)
-                    status.update(night, exposure, 'pipeline')
-                    for k in ('flats', 'arcs', 'science'):
-                        if os.path.exists(os.path.join(destination_exposure, '{0}-{1}-{2}.done'.format(k, night, exposure))):
-                            cmd = self.pipeline(night, exposure, command=k)
-                            if not self.test:
-                                _, out, err = _popen(cmd)
-                            status.update(night, exposure, 'pipeline', last=k)
+        
+            if rsync_status != '0':
+                log.error("Failed to transfer %s to staging area", link)
+                status.update(night, exposure_id, 'error')
+                return
+        
+            # Check if we have all expected files
+            if os.path.exists(staging_exposure) or self.test:
+                if not self.test:
+                    files = os.listdir(staging_exposure)
+                    missing_files = [f for f in d.expected if f not in files]
+                    if missing_files:
+                        log.warning("Missing expected files in %s: %s", 
+                                   exposure_id, missing_files)
+                        status.update(night, exposure_id, 'incomplete')
+                        return
+            
+                # Verify checksums if checksum file exists
+                checksum_path = os.path.join(staging_exposure, d.checksum)
+                if os.path.exists(checksum_path) and not self.test:
+                    checksum_errors = verify_checksum(checksum_path)
+                    if checksum_errors != 0:
+                        log.error("Checksum verification failed for %s", exposure_id)
+                        status.update(night, exposure_id, 'error')
+                        return
+            
+                # Transfer from staging to final destination
+                cmd = rsync(staging_exposure, dest_exposure)
+                if self.test:
+                    log.debug(' '.join(cmd))
+                    rsync_status = '0'
                 else:
-                    log.info("%s/%s appears to be test data. Skipping pipeline activation.", night, exposure)
-            else:
-                log.error("Checksum problem detected for %s/%s!", night, exposure)
-                status.update(night, exposure, 'checksum', failure=True)
-        elif rsync_status == 'done':
-            #
-            # Do nothing, successfully.
-            #
-            pass
-        else:
-            log.error('rsync problem detected!')
-            status.update(night, exposure, 'rsync', failure=True)
+                    rsync_status, out, err = _popen(cmd)
+            
+                if rsync_status != '0':
+                    log.error("Failed to transfer %s to destination", exposure_id)
+                    status.update(night, exposure_id, 'error')
+                    return
+            
+                # Lock the destination directory
+                if not self.test:
+                    lock_directory(dest_exposure, self.test)
+            
+                # Update status to done
+                status.update(night, exposure_id, 'done')
+                log.info("Successfully transferred exposure %s/%s", night, exposure_id)
+            
+                # Trigger pipeline if enabled
+                if self.run and not self.test:
+                    try:
+                        cmd = self.pipeline(night, exposure_id)
+                        _, out, err = _popen(cmd)
+                        log.info("Pipeline triggered for %s/%s", night, exposure_id)
+                    except Exception as e:
+                        log.warning("Failed to trigger pipeline for %s/%s: %s", 
+                                   night, exposure_id, str(e))
+            
+                # Clean up staging area
+                if not self.test and os.path.exists(staging_exposure):
+                    shutil.rmtree(staging_exposure)
+        
+        except Exception as e:
+            log.error("Exception processing exposure %s/%s: %s", 
+                     night, exposure_id, str(e))
+            status.update(night, exposure_id, 'error')
 
     def catchup(self, d, night):
         """Do a "catch-up" transfer to catch delayed files in the morning, rather than at noon.
