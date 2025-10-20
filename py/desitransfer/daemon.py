@@ -541,14 +541,18 @@ def unlock_directory(directory, test=False):
         If ``True``, only print the commands.
     """
     for dirpath, dirnames, filenames in os.walk(directory):
-        log.debug("os.chmod('%s', 0o%o)", dirpath, dir_perm | stat.S_IWUSR)
+        # Add write permission for user to directories
+        current_dir_perm = os.stat(dirpath).st_mode | stat.S_IWUSR
+        log.debug("os.chmod('%s', 0o%o)", dirpath, current_dir_perm)
         if not test:
-            os.chmod(dirpath, dir_perm | stat.S_IWUSR)
+            os.chmod(dirpath, current_dir_perm)
         for f in filenames:
-            log.debug("os.chmod('%s', 0o%o)", os.path.join(dirpath, f),
-                      file_perm | stat.S_IWUSR)
+            filepath = os.path.join(dirpath, f)
+            # Add write permission for user to files
+            current_file_perm = os.stat(filepath).st_mode | stat.S_IWUSR
+            log.debug("os.chmod('%s', 0o%o)", filepath, current_file_perm)
             if not test:
-                os.chmod(os.path.join(dirpath, f), file_perm | stat.S_IWUSR)
+                os.chmod(filepath, current_file_perm)
 
 
 def lock_directory(directory, test=False):
